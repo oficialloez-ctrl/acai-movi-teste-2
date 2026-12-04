@@ -8,6 +8,26 @@ const k=process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 const db=u&&k?createClient(u,k):null;
 const days=["Dom","Seg","Ter","Qua","Qui","Sex","Sáb"];
 const money=n=>new Intl.NumberFormat("pt-BR",{style:"currency",currency:"BRL"}).format(Number(n)||0);
+const editableFields={
+ store_settings:["accepting_orders","whatsapp_number","opening_time","closing_time","open_days"],
+ products:["name","price","is_active"],
+ addons:["name","price","is_active"],
+ delivery_areas:["name","fee","is_active"]
+};
+function changedValues(next,original,fields){
+ if(!next||!original)return {};
+ const changes={};
+ for(const field of fields){
+   const normalize=v=>{
+     if(field==="open_days")return JSON.stringify([...(v||[])].map(Number).sort((a,b)=>a-b));
+     if(field==="opening_time"||field==="closing_time")return String(v||"").slice(0,5);
+     if(field==="price"||field==="fee")return Number(v);
+     return v??"";
+   };
+   if(normalize(next[field])!==normalize(original[field]))changes[field]=next[field];
+ }
+ return changes;
+}
 
 export default function AdminPage(){
  const [user,setUser]=useState(null),[admin,setAdmin]=useState(false);
@@ -18,8 +38,20 @@ export default function AdminPage(){
  const [newName,setNewName]=useState(""),[newPrice,setNewPrice]=useState("");
  const [tab,setTab]=useState("pedidos");
  const [busy,setBusy]=useState(false);
+ const [savedData,setSavedData]=useState({store_settings:null,products:[],addons:[],delivery_areas:[]});
  const [forgotPassword,setForgotPassword]=useState(false),[recoveryMode,setRecoveryMode]=useState(false);
  const [newPassword,setNewPassword]=useState(""),[confirmPassword,setConfirmPassword]=useState("");
+ const unsavedAcrossTabs=Boolean(
+   Object.keys(changedValues(store,savedData.store_settings,editableFields.store_settings)).length
+   || products.some(r=>Object.keys(changedValues(r,savedData.products.find(x=>x.id===r.id),editableFields.products)).length)
+   || addons.some(r=>Object.keys(changedValues(r,savedData.addons.find(x=>x.id===r.id),editableFields.addons)).length)
+   || areas.some(r=>Object.keys(changedValues(r,savedData.delivery_areas.find(x=>x.id===r.id),editableFields.delivery_areas)).length)
+ );
+ useEffect(()=>{
+   const warn=event=>{if(unsavedAcrossTabs){event.preventDefault();event.returnValue="";}};
+   window.addEventListener("beforeunload",warn);
+   return()=>window.removeEventListener("beforeunload",warn);
+ },[unsavedAcrossTabs]);
  useEffect(()=>{
    if(!db)return;
    db.auth.getUser().then(({data})=>setUser(data?.user||null));
@@ -50,6 +82,7 @@ export default function AdminPage(){
    ]);
    if(s.error||o.error||p.error||a.error||z.error){setInfo("Erro ao carregar dados. Confira o acesso de administrador.");return;}
    setStore(s.data);setOrders(o.data||[]);setProducts(p.data||[]);setAddons(a.data||[]);setAreas(z.data||[]);
+   setSavedData({store_settings:s.data,products:p.data||[],addons:a.data||[],delivery_areas:z.data||[]});
  }
  async function login(signUp=false){
    if(!db||busy)return;setBusy(true);setInfo("");
@@ -79,13 +112,62 @@ export default function AdminPage(){
    setInfo("Senha atualizada! Entre usando a nova senha.");
    setBusy(false);
  }
+ async function persistChanges(table,row){
+   const previous=table==="store_settings"?savedData.store_settings:savedData[table]?.find(r=>r.id===row.id);
+   const changes=changedValues(row,previous,editableFields[table]);
+   if(!Object.keys(changes).length)return {ok:true,changed:false};
+   let query=db.from(table).update(table==="store_settings"?{...changes,updated_at:new Date().toISOString()}:changes).eq("id",row.id);
+   if(table==="store_settings"&&previous?.updated_at)query=query.eq("updated_at",previous.updated_at);
+   const {data,error}=await query.select("*").single();
+   if(error||!data)return {ok:false,message:table==="store_settings"?
+     "Não foi possível salvar. A configuração pode ter mudado em outra sessão. Atualize a página e revise.":(error?.message||"Não foi possível confirmar a gravação.")};
+   setSavedData(old=>table==="store_settings"?{...old,store_settings:data}:
+     {...old,[table]:old[table].map(r=>r.id===data.id?data:r)});
+   if(table==="store_settings")setStore(data);
+   if(table==="products")setProducts(old=>old.map(r=>r.id===data.id?data:r));
+   if(table==="addons")setAddons(old=>old.map(r=>r.id===data.id?data:r));
+   if(table==="delivery_areas")setAreas(old=>old.map(r=>r.id===data.id?data:r));
+   return {ok:true,changed:true};
+ }
  async function save(table,row){
-   setBusy(true);const changes=table==="orders"?{status:row.status}:row;
-   const {error}=await db.from(table).update(changes).eq("id",row.id);
-   setInfo(error?error.message:"Alteração salva.");setBusy(false);
-   if(!error)refresh();
+   if(busy)return;
+   setBusy(true);setInfo("Salvando alterações...");
+   try{
+     if(table==="orders"){
+       const {error}=await db.from("orders").update({status:row.status}).eq("id",row.id);
+       setInfo(error?"Falha ao salvar status: "+error.message:"Status do pedido salvo.");
+       if(!error)await refresh();
+     }else{
+       const result=await persistChanges(table,row);
+       setInfo(result.ok?(result.changed?"Alteração salva e confirmada no banco.":"Não há alterações pendentes."):"Erro: "+result.message);
+     }
+   }catch(err){setInfo("Não foi possível salvar: "+(err?.message||"erro de rede"));}
+   finally{setBusy(false);}
+ }
+ async function saveCurrentTab(){
+   if(busy)return;
+   if(tab==="config"){await save("store_settings",store);return;}
+   const table=tab==="produtos"?"products":tab==="adicionais"?"addons":tab==="bairros"?"delivery_areas":null;
+   if(!table)return;
+   const current=table==="products"?products:table==="addons"?addons:areas;
+   const pending=current.filter(r=>Object.keys(changedValues(r,savedData[table].find(x=>x.id===r.id),editableFields[table])).length);
+   if(!pending.length){setInfo("Não há alterações pendentes.");return;}
+   setBusy(true);setInfo("Salvando "+pending.length+" alteração(ões)...");
+   let succeeded=0,failures=[];
+   for(const row of pending){
+     try{
+       const res=await persistChanges(table,row);
+       if(res.ok)succeeded++;else failures.push(row.name+": "+res.message);
+     }catch(err){failures.push(row.name+": "+(err?.message||"erro de rede"));}
+   }
+   setInfo(failures.length?
+     succeeded+" alteração(ões) salva(s). "+failures.length+" não foram salvas: "+failures.join(" | "):
+     succeeded+" alteração(ões) salva(s) e confirmada(s) no banco.");
+   setBusy(false);
  }
  async function add(){
+   if(busy)return;
+   if(unsavedAcrossTabs){setInfo("Salve ou descarte as alterações pendentes antes de cadastrar outro item.");return;}
    if(!newName.trim()){setInfo("Informe o nome.");return;}
    const value={name:newName.trim(),price:Number(newPrice)||0};
    if(tab==="bairros"){delete value.price;value.fee=Number(newPrice)||0;}
@@ -112,6 +194,7 @@ export default function AdminPage(){
       "Já existe um complemento com este nome. Atualize a página para conferir.":
       "Não foi possível cadastrar: "+error.message};
    setAddons(old=>[...old,data]);
+   setSavedData(old=>({...old,addons:[...old.addons,data]}));
    return {ok:true,message:"Complemento cadastrado para precificação. Ele só aparecerá para os clientes se for ativado na aba Adicionais."};
  }
  async function setPricingAddonVisibility(id,visible){
@@ -119,6 +202,7 @@ export default function AdminPage(){
    const {data,error}=await db.from("addons").update({pricing_visible:visible}).eq("id",id).select("*").single();
    if(error)return {ok:false,message:"Não foi possível alterar a visibilidade: "+error.message};
    setAddons(old=>old.map(a=>a.id===id?data:a));
+   setSavedData(old=>({...old,addons:old.addons.map(a=>a.id===id?data:a)}));
    return {ok:true,message:visible?
       "Complemento restaurado na precificação. Os custos anteriores foram preservados.":
       "Complemento ocultado apenas na precificação. Ele não será incluído nos cálculos enquanto estiver oculto. O cardápio e os custos existentes não foram modificados."};
@@ -146,16 +230,38 @@ export default function AdminPage(){
  const menu=[["pedidos","Pedidos"],["config","Loja e horários"],["produtos","Produtos"],["adicionais","Adicionais"],["bairros","Bairros"],["precificacao","Precificação"]];
  const rows=tab==="produtos"?products:tab==="adicionais"?addons:areas;
  const changeRow=(id,field,value)=>{const set=tab==="produtos"?setProducts:tab==="adicionais"?setAddons:setAreas;set(old=>old.map(r=>r.id===id?{...r,[field]:value}:r));};
+ const storePending=Object.keys(changedValues(store,savedData.store_settings,editableFields.store_settings)).length;
+ const pendingRows=(table,current)=>current.filter(r=>Object.keys(changedValues(r,savedData[table].find(x=>x.id===r.id),editableFields[table])).length);
+ const productPending=pendingRows("products",products).length;
+ const addonsPending=pendingRows("addons",addons).length;
+ const areasPending=pendingRows("delivery_areas",areas).length;
+ const pendingCount=tab==="config"?storePending:tab==="produtos"?productPending:tab==="adicionais"?addonsPending:tab==="bairros"?areasPending:0;
+ const hasUnsaved=unsavedAcrossTabs;
+ const switchTab=id=>{
+   if(busy||tab===id)return;
+   if(hasUnsaved){
+     if(!window.confirm("Existem alterações não salvas. Deseja descartá-las e mudar de aba?"))return;
+     setStore(savedData.store_settings);
+     setProducts(savedData.products);setAddons(savedData.addons);setAreas(savedData.delivery_areas);
+   }
+   setTab(id);setInfo("");
+ };
  return <main className="section wrap"><div className="line"><div><h1>Painel administrativo</h1><p className="muted">Açaí Moví • {user.email}</p></div><button className="btn secondary" onClick={()=>db.auth.signOut()}>Sair</button></div>
-  <div className="delivery-choices" style={{margin:"24px 0"}}>{menu.map(([id,label])=><button key={id} className={"btn "+(tab===id?"":"secondary")} onClick={()=>{setTab(id);setInfo("");}}>{label}</button>)}</div>
+  <div className="delivery-choices" style={{margin:"24px 0"}}>{menu.map(([id,label])=><button key={id} className={"btn "+(tab===id?"":"secondary")} onClick={()=>switchTab(id)}>{label}</button>)}</div>
   {info&&<div role="status" className="status">{info}</div>}
+  {pendingCount>0&&<div className="status" role="status" style={{borderLeft:"4px solid #c47b15",marginBottom:16}}>
+   <strong>{pendingCount} alteração(ões) ainda não salva(s).</strong>
+   <p className="small">Os clientes só verão estas mudanças depois da confirmação no banco. Salve antes de sair desta aba.</p>
+   <button className="btn" type="button" disabled={busy} onClick={saveCurrentTab}>{busy?"Salvando...":"Salvar "+pendingCount+" alteração(ões)"}</button>
+  </div>}
   {tab==="config"&&store&&<div className="panel"><h2>Configurações da loja</h2>
-   <label className="radio"><input type="checkbox" checked={store.accepting_orders} onChange={e=>setStore({...store,accepting_orders:e.target.checked})}/> Aceitar pedidos (interruptor geral)</label>
-   <div className="field"><label>WhatsApp da loja com DDI 55</label><input placeholder="5546999999999" value={store.whatsapp_number||""} onChange={e=>setStore({...store,whatsapp_number:e.target.value})}/></div>
-   <div className="grid-two"><div className="field"><label>Abre às</label><input type="time" value={String(store.opening_time||"13:00").slice(0,5)} onChange={e=>setStore({...store,opening_time:e.target.value})}/></div><div className="field"><label>Fecha às</label><input type="time" value={String(store.closing_time||"22:00").slice(0,5)} onChange={e=>setStore({...store,closing_time:e.target.value})}/></div></div>
-   <div className="field"><label>Dias de atendimento</label><div className="delivery-choices">{days.map((name,day)=><label className="radio" key={day}><input type="checkbox" checked={(store.open_days||[]).includes(day)} onChange={e=>setStore({...store,open_days:e.target.checked?[...(store.open_days||[]),day].sort():(store.open_days||[]).filter(x=>x!==day)})}/>{name}</label>)}</div></div>
+   <p className="caption">Situação gravada: <strong>{savedData.store_settings?.accepting_orders?"Recebimento habilitado":"Recebimento desabilitado"}</strong>. Alterar o interruptor não publica a mudança até você salvar.</p>
+   <label className="radio"><input type="checkbox" disabled={busy} checked={store.accepting_orders} onChange={e=>setStore({...store,accepting_orders:e.target.checked})}/> Aceitar pedidos (interruptor geral)</label>
+   <div className="field"><label>WhatsApp da loja com DDI 55</label><input placeholder="5546999999999" disabled={busy} value={store.whatsapp_number||""} onChange={e=>setStore({...store,whatsapp_number:e.target.value})}/></div>
+   <div className="grid-two"><div className="field"><label>Abre às</label><input type="time" disabled={busy} value={String(store.opening_time||"13:00").slice(0,5)} onChange={e=>setStore({...store,opening_time:e.target.value})}/></div><div className="field"><label>Fecha às</label><input type="time" disabled={busy} value={String(store.closing_time||"22:00").slice(0,5)} onChange={e=>setStore({...store,closing_time:e.target.value})}/></div></div>
+   <div className="field"><label>Dias de atendimento</label><div className="delivery-choices">{days.map((name,day)=><label className="radio" key={day}><input type="checkbox" disabled={busy} checked={(store.open_days||[]).includes(day)} onChange={e=>setStore({...store,open_days:e.target.checked?[...(store.open_days||[]),day].sort():(store.open_days||[]).filter(x=>x!==day)})}/>{name}</label>)}</div></div>
    <p className="caption">Fuso: America/Sao_Paulo. Desative o interruptor para fechar a loja imediatamente.</p>
-   <button className="btn" disabled={busy} onClick={()=>save("store_settings",{...store,updated_at:new Date().toISOString()})}>Salvar configurações</button>
+   <button className="btn" disabled={busy||!storePending} onClick={()=>save("store_settings",store)}>{busy?"Salvando...":storePending?"Salvar configurações • alteração pendente":"Configurações salvas"}</button>
   </div>}
   {tab==="pedidos"&&<div className="panel"><div className="line"><h2>Pedidos recentes</h2><button className="btn secondary" onClick={refresh}>Atualizar</button></div>{orders.length===0?<p className="empty">Nenhum pedido registrado ainda.</p>:orders.map(o=><div className="cart-item" key={o.id}>
    <div className="line"><strong>{o.customer_name} • {money(o.total)}</strong><small>{new Date(o.created_at).toLocaleString("pt-BR")}</small></div>
@@ -164,12 +270,13 @@ export default function AdminPage(){
    <div className="line"><select aria-label="Status do pedido" value={o.status} onChange={e=>setOrders(old=>old.map(x=>x.id===o.id?{...x,status:e.target.value}:x))}>{["novo","confirmado","preparando","saiu_para_entrega","finalizado","cancelado"].map(x=><option key={x} value={x}>{x}</option>)}</select><button disabled={busy} className="btn secondary" onClick={()=>save("orders",o)}>Salvar status</button></div>
   </div>)}</div>}
   {["produtos","adicionais","bairros"].includes(tab)&&<div className="panel"><h2>{menu.find(m=>m[0]===tab)?.[1]}</h2><p className="caption">Produtos e complementos desativados deixam de aparecer no cardápio; pedidos anteriores permanecem registrados.</p>
-    {rows.map(r=><div className="cart-item" key={r.id}><div className="grid-two"><div className="field"><label>Nome</label><input value={r.name} onChange={e=>changeRow(r.id,"name",e.target.value)}/></div><div className="field"><label>Valor (R$)</label><input type="number" min="0" step=".01" value={tab==="bairros"?r.fee:r.price} onChange={e=>changeRow(r.id,tab==="bairros"?"fee":"price",e.target.value)}/></div></div>
-    <div className="line"><label className="radio"><input type="checkbox" checked={r.is_active} onChange={e=>changeRow(r.id,"is_active",e.target.checked)}/> Ativo</label><button disabled={busy} className="btn secondary" onClick={()=>save(tab==="produtos"?"products":tab==="adicionais"?"addons":"delivery_areas",r)}>Salvar</button></div>
+    {rows.map(r=><div className="cart-item" key={r.id}><div className="grid-two"><div className="field"><label>Nome</label><input disabled={busy} value={r.name} onChange={e=>changeRow(r.id,"name",e.target.value)}/></div><div className="field"><label>Valor (R$)</label><input type="number" min="0" step=".01" disabled={busy} value={tab==="bairros"?r.fee:r.price} onChange={e=>changeRow(r.id,tab==="bairros"?"fee":"price",e.target.value)}/></div></div>
+    <div className="line"><label className="radio"><input type="checkbox" disabled={busy} checked={r.is_active} onChange={e=>changeRow(r.id,"is_active",e.target.checked)}/> Ativo</label><button disabled={busy||!Object.keys(changedValues(r,savedData[tab==="produtos"?"products":tab==="adicionais"?"addons":"delivery_areas"].find(x=>x.id===r.id),editableFields[tab==="produtos"?"products":tab==="adicionais"?"addons":"delivery_areas"])).length} className="btn secondary" onClick={()=>save(tab==="produtos"?"products":tab==="adicionais"?"addons":"delivery_areas",r)}>{Object.keys(changedValues(r,savedData[tab==="produtos"?"products":tab==="adicionais"?"addons":"delivery_areas"].find(x=>x.id===r.id),editableFields[tab==="produtos"?"products":tab==="adicionais"?"addons":"delivery_areas"])).length?"Salvar alterações":"Salvo"}</button></div>
     </div>)}
+    {pendingCount>0&&<p><button type="button" className="btn" disabled={busy} onClick={saveCurrentTab}>Salvar todas as alterações pendentes ({pendingCount})</button></p>}
     <hr className="divider"/><h3>Novo item</h3><div className="grid-two"><div className="field"><label>Nome</label><input value={newName} onChange={e=>setNewName(e.target.value)}/></div><div className="field"><label>Valor (R$)</label><input type="number" min="0" step=".01" value={newPrice} onChange={e=>setNewPrice(e.target.value)}/></div></div><button className="btn" disabled={busy} onClick={add}>Adicionar</button>
   </div>}
   {tab==="precificacao"&&<PricingTab db={db} products={products} addons={addons} onCreateAddon={addPricingAddon} onSetAddonVisibility={setPricingAddonVisibility}/>} 
-  <p className="caption">Alterações são gravadas no Supabase. Evite abrir pedidos reais antes de testar todas as operações.</p>
+  <p className="caption">Altere os campos e clique em Salvar. Apenas mudanças confirmadas no Supabase passam a valer para novos pedidos. Pedidos já registrados permanecem no histórico.</p>
  </main>;
 }
