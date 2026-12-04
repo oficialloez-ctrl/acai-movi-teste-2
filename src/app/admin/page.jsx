@@ -166,6 +166,8 @@ export default function AdminPage(){
    setBusy(false);
  }
  async function add(){
+   if(busy)return;
+   if(unsavedAcrossTabs){setInfo("Salve ou descarte as alterações pendentes antes de cadastrar outro item.");return;}
    if(!newName.trim()){setInfo("Informe o nome.");return;}
    const value={name:newName.trim(),price:Number(newPrice)||0};
    if(tab==="bairros"){delete value.price;value.fee=Number(newPrice)||0;}
@@ -192,6 +194,7 @@ export default function AdminPage(){
       "Já existe um complemento com este nome. Atualize a página para conferir.":
       "Não foi possível cadastrar: "+error.message};
    setAddons(old=>[...old,data]);
+   setSavedData(old=>({...old,addons:[...old.addons,data]}));
    return {ok:true,message:"Complemento cadastrado para precificação. Ele só aparecerá para os clientes se for ativado na aba Adicionais."};
  }
  async function setPricingAddonVisibility(id,visible){
@@ -199,6 +202,7 @@ export default function AdminPage(){
    const {data,error}=await db.from("addons").update({pricing_visible:visible}).eq("id",id).select("*").single();
    if(error)return {ok:false,message:"Não foi possível alterar a visibilidade: "+error.message};
    setAddons(old=>old.map(a=>a.id===id?data:a));
+   setSavedData(old=>({...old,addons:old.addons.map(a=>a.id===id?data:a)}));
    return {ok:true,message:visible?
       "Complemento restaurado na precificação. Os custos anteriores foram preservados.":
       "Complemento ocultado apenas na precificação. Ele não será incluído nos cálculos enquanto estiver oculto. O cardápio e os custos existentes não foram modificados."};
@@ -252,10 +256,10 @@ export default function AdminPage(){
   </div>}
   {tab==="config"&&store&&<div className="panel"><h2>Configurações da loja</h2>
    <p className="caption">Situação gravada: <strong>{savedData.store_settings?.accepting_orders?"Recebimento habilitado":"Recebimento desabilitado"}</strong>. Alterar o interruptor não publica a mudança até você salvar.</p>
-   <label className="radio"><input type="checkbox" checked={store.accepting_orders} onChange={e=>setStore({...store,accepting_orders:e.target.checked})}/> Aceitar pedidos (interruptor geral)</label>
-   <div className="field"><label>WhatsApp da loja com DDI 55</label><input placeholder="5546999999999" value={store.whatsapp_number||""} onChange={e=>setStore({...store,whatsapp_number:e.target.value})}/></div>
-   <div className="grid-two"><div className="field"><label>Abre às</label><input type="time" value={String(store.opening_time||"13:00").slice(0,5)} onChange={e=>setStore({...store,opening_time:e.target.value})}/></div><div className="field"><label>Fecha às</label><input type="time" value={String(store.closing_time||"22:00").slice(0,5)} onChange={e=>setStore({...store,closing_time:e.target.value})}/></div></div>
-   <div className="field"><label>Dias de atendimento</label><div className="delivery-choices">{days.map((name,day)=><label className="radio" key={day}><input type="checkbox" checked={(store.open_days||[]).includes(day)} onChange={e=>setStore({...store,open_days:e.target.checked?[...(store.open_days||[]),day].sort():(store.open_days||[]).filter(x=>x!==day)})}/>{name}</label>)}</div></div>
+   <label className="radio"><input type="checkbox" disabled={busy} checked={store.accepting_orders} onChange={e=>setStore({...store,accepting_orders:e.target.checked})}/> Aceitar pedidos (interruptor geral)</label>
+   <div className="field"><label>WhatsApp da loja com DDI 55</label><input placeholder="5546999999999" disabled={busy} value={store.whatsapp_number||""} onChange={e=>setStore({...store,whatsapp_number:e.target.value})}/></div>
+   <div className="grid-two"><div className="field"><label>Abre às</label><input type="time" disabled={busy} value={String(store.opening_time||"13:00").slice(0,5)} onChange={e=>setStore({...store,opening_time:e.target.value})}/></div><div className="field"><label>Fecha às</label><input type="time" disabled={busy} value={String(store.closing_time||"22:00").slice(0,5)} onChange={e=>setStore({...store,closing_time:e.target.value})}/></div></div>
+   <div className="field"><label>Dias de atendimento</label><div className="delivery-choices">{days.map((name,day)=><label className="radio" key={day}><input type="checkbox" disabled={busy} checked={(store.open_days||[]).includes(day)} onChange={e=>setStore({...store,open_days:e.target.checked?[...(store.open_days||[]),day].sort():(store.open_days||[]).filter(x=>x!==day)})}/>{name}</label>)}</div></div>
    <p className="caption">Fuso: America/Sao_Paulo. Desative o interruptor para fechar a loja imediatamente.</p>
    <button className="btn" disabled={busy||!storePending} onClick={()=>save("store_settings",store)}>{busy?"Salvando...":storePending?"Salvar configurações • alteração pendente":"Configurações salvas"}</button>
   </div>}
@@ -266,8 +270,8 @@ export default function AdminPage(){
    <div className="line"><select aria-label="Status do pedido" value={o.status} onChange={e=>setOrders(old=>old.map(x=>x.id===o.id?{...x,status:e.target.value}:x))}>{["novo","confirmado","preparando","saiu_para_entrega","finalizado","cancelado"].map(x=><option key={x} value={x}>{x}</option>)}</select><button disabled={busy} className="btn secondary" onClick={()=>save("orders",o)}>Salvar status</button></div>
   </div>)}</div>}
   {["produtos","adicionais","bairros"].includes(tab)&&<div className="panel"><h2>{menu.find(m=>m[0]===tab)?.[1]}</h2><p className="caption">Produtos e complementos desativados deixam de aparecer no cardápio; pedidos anteriores permanecem registrados.</p>
-    {rows.map(r=><div className="cart-item" key={r.id}><div className="grid-two"><div className="field"><label>Nome</label><input value={r.name} onChange={e=>changeRow(r.id,"name",e.target.value)}/></div><div className="field"><label>Valor (R$)</label><input type="number" min="0" step=".01" value={tab==="bairros"?r.fee:r.price} onChange={e=>changeRow(r.id,tab==="bairros"?"fee":"price",e.target.value)}/></div></div>
-    <div className="line"><label className="radio"><input type="checkbox" checked={r.is_active} onChange={e=>changeRow(r.id,"is_active",e.target.checked)}/> Ativo</label><button disabled={busy||!Object.keys(changedValues(r,savedData[tab==="produtos"?"products":tab==="adicionais"?"addons":"delivery_areas"].find(x=>x.id===r.id),editableFields[tab==="produtos"?"products":tab==="adicionais"?"addons":"delivery_areas"])).length} className="btn secondary" onClick={()=>save(tab==="produtos"?"products":tab==="adicionais"?"addons":"delivery_areas",r)}>{Object.keys(changedValues(r,savedData[tab==="produtos"?"products":tab==="adicionais"?"addons":"delivery_areas"].find(x=>x.id===r.id),editableFields[tab==="produtos"?"products":tab==="adicionais"?"addons":"delivery_areas"])).length?"Salvar alterações":"Salvo"}</button></div>
+    {rows.map(r=><div className="cart-item" key={r.id}><div className="grid-two"><div className="field"><label>Nome</label><input disabled={busy} value={r.name} onChange={e=>changeRow(r.id,"name",e.target.value)}/></div><div className="field"><label>Valor (R$)</label><input type="number" min="0" step=".01" disabled={busy} value={tab==="bairros"?r.fee:r.price} onChange={e=>changeRow(r.id,tab==="bairros"?"fee":"price",e.target.value)}/></div></div>
+    <div className="line"><label className="radio"><input type="checkbox" disabled={busy} checked={r.is_active} onChange={e=>changeRow(r.id,"is_active",e.target.checked)}/> Ativo</label><button disabled={busy||!Object.keys(changedValues(r,savedData[tab==="produtos"?"products":tab==="adicionais"?"addons":"delivery_areas"].find(x=>x.id===r.id),editableFields[tab==="produtos"?"products":tab==="adicionais"?"addons":"delivery_areas"])).length} className="btn secondary" onClick={()=>save(tab==="produtos"?"products":tab==="adicionais"?"addons":"delivery_areas",r)}>{Object.keys(changedValues(r,savedData[tab==="produtos"?"products":tab==="adicionais"?"addons":"delivery_areas"].find(x=>x.id===r.id),editableFields[tab==="produtos"?"products":tab==="adicionais"?"addons":"delivery_areas"])).length?"Salvar alterações":"Salvo"}</button></div>
     </div>)}
     {pendingCount>0&&<p><button type="button" className="btn" disabled={busy} onClick={saveCurrentTab}>Salvar todas as alterações pendentes ({pendingCount})</button></p>}
     <hr className="divider"/><h3>Novo item</h3><div className="grid-two"><div className="field"><label>Nome</label><input value={newName} onChange={e=>setNewName(e.target.value)}/></div><div className="field"><label>Valor (R$)</label><input type="number" min="0" step=".01" value={newPrice} onChange={e=>setNewPrice(e.target.value)}/></div></div><button className="btn" disabled={busy} onClick={add}>Adicionar</button>
