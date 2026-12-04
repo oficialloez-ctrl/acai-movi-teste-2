@@ -15,6 +15,8 @@ const defaults = [
 ];
 const defaultAddons=["Banana","Granola","Amendoim","Paçoca","Leite em pó","Confete","Coco ralado","Leite condensado","Bis","Morango","Kiwi","Creme de avelã","Oreo"].map((name,i)=>({id:"demo-addon-"+i,name,price:i>=9?3:0,is_active:true}));
 const defaultAreas=[["Centro",10],["Alvorada",10],["Cango",10],["Kennedy",10],["Cristo Rei",10],["Guanabara",11],["São Francisco",11],["Alto da Julio",12],["Industrial",12],["Marrecas",12],["Vila Nova",12],["Novo Mundo",12],["Novo Horizonte",12],["Aeroporto",13],["Bom Pastor",13],["Seminário",13],["Raffer",13],["Água Branca",14],["Jardim Floresta",14],["Jardim Itália",12],["Primavera",14],["Júpiter",14],["Miniguaçu",14],["Pinheirinho",14],["Pinheirão",15],["Terra Nossa",15],["Sadia",15],["São Marcos",18],["Pedra Branca M",18],["Nortão",20],["Santa Bárbara",20],["Centro M",30],["Ipiranga M",30],["Marmeleiro",30],["Passarela M",30]].map(([name,fee],i)=>({id:"demo-area-"+i,name,fee,is_active:true}));
+const maxCartLines = 15;
+const maxLineQuantity = 20;
 const images={300:image300,400:image400,500:image500,1000:image1kg};
 const money=n=>new Intl.NumberFormat("pt-BR",{style:"currency",currency:"BRL"}).format(Number(n)||0);
 const cfgUrl=process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -64,6 +66,7 @@ export default function Home(){
  },[]);
  useEffect(()=>{const id=setInterval(()=>setRevision(v=>v+1),60000);return()=>clearInterval(id)},[]);
  const selected=products.find(p=>p.id===selectedId)||products[0];
+ const addonLimit = selected?.addons_limit ?? 0;
  const activeAddons=addons.filter(a=>extras.includes(a.id));
  const basePrice=Number(selected?.price||0)+activeAddons.reduce((s,a)=>s+Number(a.price),0);
  const subtotal=cart.reduce((s,c)=>s+c.unit_price*c.quantity,0);
@@ -73,13 +76,14 @@ export default function Home(){
  const open=scheduleOpen(settings);
  const setField=(name,value)=>setForm(f=>({...f,[name]:value}));
  function pickProduct(id){setSelectedId(id);setExtras([]);setMessage("");}
- function toggleExtra(id){setExtras(old=>old.includes(id)?old.filter(x=>x!==id):old.length<(selected?.addons_limit||4)?[...old,id]:old);}
+ function toggleExtra(id){setExtras(old=>old.includes(id)?old.filter(x=>x!==id):old.length<addonLimit?[...old,id]:old);}
  function addCart(){
    if(!selected)return;
+   if(cart.length>=maxCartLines){setMessage("O pedido chegou ao limite de 15 itens no carrinho.");return;}
    const line={id:String(Date.now())+"-"+Math.random(),product_id:selected.id,name:selected.name,quantity:1,unit_price:basePrice,addons:activeAddons.map(a=>({id:a.id,name:a.name,price:Number(a.price)}))};
-   setCart(prev=>[...prev,line]);setExtras([]);setMessage("Produto adicionado ao pedido.");
+   setCart(prev=>prev.length<maxCartLines?[...prev,line]:prev);setExtras([]);setMessage("Produto adicionado ao pedido.");
  }
- function changeQty(id,diff){setCart(old=>old.map(x=>x.id===id?{...x,quantity:x.quantity+diff}:x).filter(x=>x.quantity>0));}
+ function changeQty(id,diff){setCart(old=>old.map(x=>x.id===id?{...x,quantity:Math.min(maxLineQuantity,x.quantity+diff)}:x).filter(x=>x.quantity>0));}
  async function finish(){
    if(!cart.length){setMessage("Adicione um produto ao pedido.");return;}
    if(!backend){setMessage("Esta é uma versão de testes. Configure o Supabase antes de receber pedidos reais.");return;}
@@ -125,14 +129,14 @@ export default function Home(){
    </button>)}</div>
   </section>
   <section className="section wrap grid-two">
-   <div className="panel"><h2>Monte seu açaí</h2><p className="muted">{selected?.name} • {money(basePrice)} • {extras.length}/{selected?.addons_limit||4} complementos</p>
-    <div className="addons">{addons.map(a=><button type="button" key={a.id} className={"addon "+(extras.includes(a.id)?"active":"")} onClick={()=>toggleExtra(a.id)} disabled={!extras.includes(a.id)&&extras.length>=(selected?.addons_limit||4)}>
+   <div className="panel"><h2>Monte seu açaí</h2><p className="muted">{selected?.name} • {money(basePrice)} • {extras.length}/{addonLimit} complementos</p>
+    <div className="addons">{addons.map(a=><button type="button" key={a.id} className={"addon "+(extras.includes(a.id)?"active":"")} onClick={()=>toggleExtra(a.id)} disabled={!extras.includes(a.id)&&extras.length>=addonLimit}>
       <span>{extras.includes(a.id)?"✓ ":""}{a.name}</span><span className="pill">{Number(a.price)>0?"+"+money(a.price):"Grátis"}</span>
     </button>)}</div>
     <div style={{marginTop:20}}><button className="btn full" onClick={addCart} disabled={!selected||!open}>Adicionar ao meu pedido • {money(basePrice)}</button></div>
    </div>
    <div className="panel"><h2>Seu pedido</h2>
-    {cart.length===0?<div className="empty">Seu carrinho está vazio. Escolha um açaí para começar.</div>:cart.map(c=><div className="cart-item" key={c.id}><div className="line"><strong>{c.name}</strong><b>{money(c.unit_price*c.quantity)}</b></div><p className="small">{c.addons.map(a=>a.name).join(", ")||"Sem adicionais"}</p><div className="qty"><button aria-label="Diminuir quantidade" onClick={()=>changeQty(c.id,-1)}>−</button>{c.quantity}<button aria-label="Aumentar quantidade" onClick={()=>changeQty(c.id,1)}>+</button></div></div>)}
+    {cart.length===0?<div className="empty">Seu carrinho está vazio. Escolha um açaí para começar.</div>:cart.map(c=><div className="cart-item" key={c.id}><div className="line"><strong>{c.name}</strong><b>{money(c.unit_price*c.quantity)}</b></div><p className="small">{c.addons.map(a=>a.name).join(", ")||"Sem adicionais"}</p><div className="qty"><button aria-label="Diminuir quantidade" onClick={()=>changeQty(c.id,-1)}>−</button>{c.quantity}<button aria-label="Aumentar quantidade" disabled={c.quantity>=maxLineQuantity} onClick={()=>changeQty(c.id,1)}>+</button></div></div>)}
     <hr className="divider"/><h3>Entrega ou retirada</h3>
     <div className="delivery-choices"><label className="radio"><input type="radio" checked={form.fulfillment==="delivery"} onChange={()=>setField("fulfillment","delivery")}/> Entrega</label><label className="radio"><input type="radio" checked={form.fulfillment==="pickup"} onChange={()=>setField("fulfillment","pickup")}/> Retirada</label></div>
     {form.fulfillment==="delivery"&&<><div className="field"><label htmlFor="area">Bairro</label><select id="area" value={form.area} onChange={e=>setField("area",e.target.value)}><option value="">Selecione o bairro</option>{areas.map(a=><option key={a.id} value={a.id}>{a.name} — {money(a.fee)}</option>)}</select></div><div className="field"><label htmlFor="address">Rua, número e complemento</label><input id="address" value={form.address} onChange={e=>setField("address",e.target.value)} placeholder="Ex.: Rua ..., 336, casa"/></div></>}

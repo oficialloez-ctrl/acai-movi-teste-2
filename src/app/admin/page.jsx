@@ -6,11 +6,21 @@ import "./pricing.css";
 const u=process.env.NEXT_PUBLIC_SUPABASE_URL;
 const k=process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 const db=u&&k?createClient(u,k):null;
+const productionAdminUrl = "https://acaimovi.vercel.app/admin";
+const expiredLink = "O link de recuperação é inválido, expirou ou já foi usado. Solicite um novo link.";
+function recoveryError(error, fallback) {
+  if (error.code === "otp_expired") return expiredLink;
+  if (error.code === "weak_password") return "Escolha uma senha que atenda aos requisitos de segurança.";
+  if (error.code === "same_password") return "Escolha uma senha diferente da atual.";
+  if (error.status === 429) return "Aguarde alguns minutos antes de tentar novamente.";
+  if (error.name === "AuthRetryableFetchError") return "Falha de conexão. Confira sua internet e tente novamente.";
+  return fallback;
+}
 const days=["Dom","Seg","Ter","Qua","Qui","Sex","Sáb"];
 const money=n=>new Intl.NumberFormat("pt-BR",{style:"currency",currency:"BRL"}).format(Number(n)||0);
 
 export default function AdminPage(){
- const [user,setUser]=useState(null),[admin,setAdmin]=useState(false);
+ const [user,setUser]=useState(null),[adminId,setAdminId]=useState(null);
  const [email,setEmail]=useState(""),[password,setPassword]=useState("");
  const [info,setInfo]=useState("");
  const [store,setStore]=useState(null),[orders,setOrders]=useState([]);
@@ -22,23 +32,33 @@ export default function AdminPage(){
  const [newPassword,setNewPassword]=useState(""),[confirmPassword,setConfirmPassword]=useState("");
  useEffect(()=>{
    if(!db)return;
-   db.auth.getUser().then(({data})=>setUser(data?.user||null));
+   const url = new URL(window.location.href);
+   const fragment = new URLSearchParams(url.hash.slice(1));
+   if (url.searchParams.has("error") || fragment.has("error")) {
+     setForgotPassword(true);
+     setInfo(expiredLink);
+     window.history.replaceState(null, "", url.pathname);
+   }
    const {data:{subscription}}=db.auth.onAuthStateChange((event,session)=>{
      setUser(session?.user||null);
+     if (event === "SIGNED_OUT") {
+       setAdminId(null);
+       setRecoveryMode(false);
+     }
      if(event==="PASSWORD_RECOVERY"){setRecoveryMode(true);setForgotPassword(false);setInfo("");}
    });
    return()=>subscription.unsubscribe();
  },[]);
  useEffect(()=>{
-   if(!db||!user){setAdmin(false);return;}
+   if(!db||!user||recoveryMode)return;
    let alive=true;
    db.from("admin_users").select("user_id").eq("user_id",user.id).maybeSingle().then(({data,error})=>{
      if(!alive)return;
-     setAdmin(Boolean(data&&!error));
+     setAdminId(data&&!error ? user.id : null);
      if(data&&!error)refresh();
    });
    return()=>{alive=false};
- },[user?.id]);
+ },[user?.id,recoveryMode]);
  async function refresh(){
    if(!db)return;
    const [s,o,p,a,z]=await Promise.all([
@@ -60,28 +80,57 @@ export default function AdminPage(){
  async function requestPasswordReset(){
    if(!email.trim()){setInfo("Informe o e-mail cadastrado.");return;}
    setBusy(true);setInfo("");
-   const {error}=await db.auth.resetPasswordForEmail(email.trim(),{
-     redirectTo:window.location.origin+"/admin"
-   });
-   setInfo(error?error.message:"Se este e-mail estiver cadastrado, você receberá um link para definir uma nova senha. Confira também o spam.");
-   setBusy(false);
+   try {
+     const {error} = await db.auth.resetPasswordForEmail(email.trim(), { redirectTo: productionAdminUrl });
+     setInfo(error
+       ? recoveryError(error, "Não foi possível solicitar a recuperação. Tente novamente mais tarde.")
+       : "Se este e-mail estiver cadastrado, você receberá um link para definir uma nova senha. Confira também o spam.");
+   } catch {
+     setInfo("Falha de conexão. Confira sua internet e tente novamente.");
+   } finally {
+     setBusy(false);
+   }
  }
  async function changePassword(){
-   if(!user){setInfo("Abra novamente o link de recuperação recebido por e-mail.");return;}
+   if(!recoveryMode||!user){setInfo(expiredLink);return;}
    if(newPassword.length<12){setInfo("Use pelo menos 12 caracteres na nova senha.");return;}
    if(newPassword!==confirmPassword){setInfo("As senhas informadas não coincidem.");return;}
    setBusy(true);setInfo("");
-   const {error}=await db.auth.updateUser({password:newPassword});
-   if(error){setInfo(error.message);setBusy(false);return;}
-   await db.auth.signOut();
-   setNewPassword("");setConfirmPassword("");
-   setRecoveryMode(false);setForgotPassword(false);
-   setInfo("Senha atualizada! Entre usando a nova senha.");
-   setBusy(false);
+   try {
+     const {error} = await db.auth.updateUser({password:newPassword});
+     if (error) {
+       setInfo(recoveryError(error, "Não foi possível salvar a senha. Se o problema persistir, solicite outro link."));
+       return;
+     }
+     setNewPassword("");
+     setConfirmPassword("");
+     setForgotPassword(false);
+     const result = await db.auth.signOut();
+     if (result.error) {
+       setInfo("A senha foi atualizada. Ainda não foi possível sair da sessão. Volte ao login pelo botão abaixo.");
+       return;
+     }
+     setInfo("Senha atualizada! Entre usando a nova senha.");
+   } catch {
+     setInfo("Falha de conexão. Confira sua internet e tente novamente.");
+   } finally {
+     setBusy(false);
+   }
+ }
+ async function leaveRecovery(){
+   setBusy(true);
+   try {
+     const {error} = await db.auth.signOut({scope:"local"});
+     if (error) setInfo("Não foi possível encerrar a sessão. Tente novamente.");
+   } catch {
+     setInfo("Falha de conexão. Confira sua internet e tente novamente.");
+   } finally {
+     setBusy(false);
+   }
  }
  async function save(table,row){
    setBusy(true);const changes=table==="orders"?{status:row.status}:row;
-   const {error}=await db.from(table).update(changes).eq("id",row.id);
+   const {error}=await db.from(table).update(changes).eq("id",row.id).select("id").single();
    setInfo(error?error.message:"Alteração salva.");setBusy(false);
    if(!error)refresh();
  }
@@ -129,6 +178,7 @@ export default function AdminPage(){
   <div className="field"><label>Nova senha (mínimo de 12 caracteres)</label><input type="password" autoComplete="new-password" value={newPassword} onChange={e=>setNewPassword(e.target.value)}/></div>
   <div className="field"><label>Confirmar nova senha</label><input type="password" autoComplete="new-password" value={confirmPassword} onChange={e=>setConfirmPassword(e.target.value)}/></div>
   <button className="btn" disabled={busy} onClick={changePassword}>Salvar nova senha</button>
+  <button type="button" className="btn secondary" disabled={busy} onClick={leaveRecovery}>Voltar ao login</button>
   {info&&<div role="status" className="status">{info}</div>}</div></main>;
  if(!user)return <main className="section wrap" style={{maxWidth:520}}><h1>Painel Açaí Moví</h1><div className="panel">
   {forgotPassword?<><h2>Recuperar acesso</h2><p className="caption">Informe o e-mail da sua conta. Enviaremos um link para criar uma nova senha.</p>
@@ -142,7 +192,7 @@ export default function AdminPage(){
     <p className="caption">O cadastro não concede automaticamente permissão de administrador.</p></>}
   {info&&<div role="status" className="status">{info}</div>}
   </div></main>;
- if(!admin)return <main className="section wrap"><h1>Painel Açaí Moví</h1><div className="status">Conta autenticada, mas ainda sem acesso de administrador. Peça ao responsável para cadastrar seu UUID na tabela admin_users do Supabase.<p><code>{user.id}</code></p></div><button className="btn secondary" onClick={()=>db.auth.signOut()}>Sair</button></main>;
+ if(adminId!==user.id)return <main className="section wrap"><h1>Painel Açaí Moví</h1><div className="status">Conta autenticada, mas ainda sem acesso de administrador. Peça ao responsável para cadastrar seu UUID na tabela admin_users do Supabase.<p><code>{user.id}</code></p></div><button className="btn secondary" onClick={()=>db.auth.signOut()}>Sair</button></main>;
  const menu=[["pedidos","Pedidos"],["config","Loja e horários"],["produtos","Produtos"],["adicionais","Adicionais"],["bairros","Bairros"],["precificacao","Precificação"]];
  const rows=tab==="produtos"?products:tab==="adicionais"?addons:areas;
  const changeRow=(id,field,value)=>{const set=tab==="produtos"?setProducts:tab==="adicionais"?setAddons:setAreas;set(old=>old.map(r=>r.id===id?{...r,[field]:value}:r));};
