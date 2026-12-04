@@ -47,7 +47,7 @@ export default function Home(){
  const [busy,setBusy]=useState(false);
  const [revision,setRevision]=useState(0);
  useEffect(()=>{
-   if(!db)return;
+   if(!db){setMessage("A conexão com a loja está indisponível. Atualize a página ou tente novamente.");return;}
    let alive=true;
    async function refreshMenu(){
      try{
@@ -64,7 +64,7 @@ export default function Home(){
          return;
        }
        setProducts(p.data||[]);setAddons(a.data||[]);setAreas(z.data||[]);
-       setSettings(s.data);setBackend(true);
+       setSettings(s.data);setBackend(true);setMessage(old=>/Conexão indisponível|Não foi possível atualizar o cardápio|Pedidos estão temporariamente bloqueados/.test(old)? "":old);
        setSelectedId(id=>(p.data||[]).some(x=>x.id===id)?id:(p.data?.[0]?.id||""));
      }catch{
        if(alive){setBackend(false);setMessage("Não foi possível atualizar o cardápio. Pedidos estão temporariamente bloqueados.");}
@@ -85,6 +85,8 @@ export default function Home(){
  const delivery=form.fulfillment==="delivery"?Number(area?.fee||0):0;
  const total=subtotal+delivery;
  const open=backend&&scheduleOpen(settings);
+ const connectionProblem=!backend;
+ const outsideHours=backend&&!scheduleOpen(settings);
  const setField=(name,value)=>setForm(f=>({...f,[name]:value}));
  function pickProduct(id){setSelectedId(id);setExtras([]);setMessage("");}
  function toggleExtra(id){setExtras(old=>old.includes(id)?old.filter(x=>x!==id):old.length<(selected?.addons_limit||4)?[...old,id]:old);}
@@ -132,6 +134,10 @@ export default function Home(){
      setBusy(false);return;
    }
    const digits=String(confirmed.whatsapp_number||"").replace(/\D/g,"");
+   if(!/^\d{12,15}$/.test(digits)){
+     setMessage("Seu pedido foi registrado, mas o WhatsApp da loja está indisponível. Entre em contato com a loja e informe o número do pedido: "+confirmed.id);
+     setBusy(false);return;
+   }
    const confirmedTotal=Number(confirmed.total)||0;
    const confirmedDelivery=Number(confirmed.delivery_fee)||0;
    const lines=[
@@ -147,7 +153,8 @@ export default function Home(){
    ];
    const text=lines.join("\n");
    try{await navigator.clipboard.writeText(text)}catch{}
-   window.location.assign("https://wa.me/"+digits+"?text="+encodeURIComponent(text));
+   const whatsappUrl="https://wa.me/"+digits+"?text="+encodeURIComponent(text);
+   window.location.assign(whatsappUrl);
    setMessage("Pedido registrado com valores confirmados pelo banco. Confirme o atendimento pelo WhatsApp.");
    setCart([]);
    setBusy(false);
@@ -156,7 +163,7 @@ export default function Home(){
   <header className="site-header">
    <div className="wrap">
     <div className="topbar"><div className="brand"><Image src="/logo.png" width={68} height={68} alt="Logotipo Açaí Moví"/><span>Açaí Moví</span></div><span className="tag">Francisco Beltrão • PR</span></div>
-    <div className="hero"><span className="tag">{open?"🍇 Aceitando pedidos":"🔒 Pedidos fechados"}</span><h1>Seu açaí, <span>do seu jeito.</span></h1><p>Escolha seu tamanho, monte com seus complementos favoritos e receba em casa ou retire no local.</p></div>
+    <div className="hero"><span className="tag">{open?"🍇 Aceitando pedidos":connectionProblem?"⚠️ Não foi possível carregar a loja":"🔒 Pedidos fechados"}</span><h1>Seu açaí, <span>do seu jeito.</span></h1><p>Escolha seu tamanho, monte com seus complementos favoritos e receba em casa ou retire no local.</p></div>
    </div>
   </header>
   <section className="section wrap"><h2>Escolha seu tamanho</h2><p className="muted">Toque no tamanho desejado para começar.</p>
@@ -170,7 +177,7 @@ export default function Home(){
     <div className="addons">{addons.map(a=><button type="button" key={a.id} className={"addon "+(extras.includes(a.id)?"active":"")} onClick={()=>toggleExtra(a.id)} disabled={!extras.includes(a.id)&&extras.length>=(selected?.addons_limit||4)}>
       <span>{extras.includes(a.id)?"✓ ":""}{a.name}</span><span className="pill">{Number(a.price)>0?"+"+money(a.price):"Grátis"}</span>
     </button>)}</div>
-    <div style={{marginTop:20}}><button className="btn full" onClick={addCart} disabled={!selected||!open}>Adicionar ao meu pedido • {money(basePrice)}</button></div>
+    <div style={{marginTop:20}}><button type="button" className="btn full" onClick={addCart} disabled={!selected||!open}>Adicionar ao meu pedido • {money(basePrice)}</button>{!open&&<p className="caption" role="status">{connectionProblem?"Não foi possível confirmar o funcionamento da loja. Atualize a página para tentar novamente.":outsideHours?"A loja não está recebendo pedidos neste horário. Volte durante o horário de atendimento.":""}</p>}</div>
    </div>
    <div className="panel"><h2>Seu pedido</h2>
     {cart.length===0?<div className="empty">Seu carrinho está vazio. Escolha um açaí para começar.</div>:cart.map(c=><div className="cart-item" key={c.id}><div className="line"><strong>{c.name}</strong><b>{money(c.unit_price*c.quantity)}</b></div><p className="small">{c.addons.map(a=>a.name).join(", ")||"Sem adicionais"}</p><div className="qty"><button aria-label="Diminuir quantidade" onClick={()=>changeQty(c.id,-1)}>−</button>{c.quantity}<button aria-label="Aumentar quantidade" onClick={()=>changeQty(c.id,1)}>+</button></div></div>)}
