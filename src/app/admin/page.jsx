@@ -41,12 +41,17 @@ export default function AdminPage(){
  const [savedData,setSavedData]=useState({store_settings:null,products:[],addons:[],delivery_areas:[]});
  const [forgotPassword,setForgotPassword]=useState(false),[recoveryMode,setRecoveryMode]=useState(false);
  const [newPassword,setNewPassword]=useState(""),[confirmPassword,setConfirmPassword]=useState("");
- const [hasUnsavedForUnload,setHasUnsavedForUnload]=useState(false);
+ const unsavedAcrossTabs=Boolean(
+   Object.keys(changedValues(store,savedData.store_settings,editableFields.store_settings)).length
+   || products.some(r=>Object.keys(changedValues(r,savedData.products.find(x=>x.id===r.id),editableFields.products)).length)
+   || addons.some(r=>Object.keys(changedValues(r,savedData.addons.find(x=>x.id===r.id),editableFields.addons)).length)
+   || areas.some(r=>Object.keys(changedValues(r,savedData.delivery_areas.find(x=>x.id===r.id),editableFields.delivery_areas)).length)
+ );
  useEffect(()=>{
-   const warn=event=>{if(hasUnsavedForUnload){event.preventDefault();event.returnValue="";}};
+   const warn=event=>{if(unsavedAcrossTabs){event.preventDefault();event.returnValue="";}};
    window.addEventListener("beforeunload",warn);
    return()=>window.removeEventListener("beforeunload",warn);
- },[hasUnsavedForUnload]);
+ },[unsavedAcrossTabs]);
  useEffect(()=>{
    if(!db)return;
    db.auth.getUser().then(({data})=>setUser(data?.user||null));
@@ -227,8 +232,7 @@ export default function AdminPage(){
  const addonsPending=pendingRows("addons",addons).length;
  const areasPending=pendingRows("delivery_areas",areas).length;
  const pendingCount=tab==="config"?storePending:tab==="produtos"?productPending:tab==="adicionais"?addonsPending:tab==="bairros"?areasPending:0;
- const hasUnsaved=storePending+productPending+addonsPending+areasPending>0;
- if(hasUnsaved!==hasUnsavedForUnload)setHasUnsavedForUnload(hasUnsaved);
+ const hasUnsaved=unsavedAcrossTabs;
  const switchTab=id=>{
    if(busy||tab===id)return;
    if(hasUnsaved){
