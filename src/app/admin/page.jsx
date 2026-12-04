@@ -18,10 +18,15 @@ export default function AdminPage(){
  const [newName,setNewName]=useState(""),[newPrice,setNewPrice]=useState("");
  const [tab,setTab]=useState("pedidos");
  const [busy,setBusy]=useState(false);
+ const [forgotPassword,setForgotPassword]=useState(false),[recoveryMode,setRecoveryMode]=useState(false);
+ const [newPassword,setNewPassword]=useState(""),[confirmPassword,setConfirmPassword]=useState("");
  useEffect(()=>{
    if(!db)return;
    db.auth.getUser().then(({data})=>setUser(data?.user||null));
-   const {data:{subscription}}=db.auth.onAuthStateChange((_event,session)=>setUser(session?.user||null));
+   const {data:{subscription}}=db.auth.onAuthStateChange((event,session)=>{
+     setUser(session?.user||null);
+     if(event==="PASSWORD_RECOVERY"){setRecoveryMode(true);setForgotPassword(false);setInfo("");}
+   });
    return()=>subscription.unsubscribe();
  },[]);
  useEffect(()=>{
@@ -50,6 +55,28 @@ export default function AdminPage(){
    if(!db)return;setBusy(true);setInfo("");
    const res=signUp?await db.auth.signUp({email,password,options:{emailRedirectTo:window.location.origin+"/admin"}}):await db.auth.signInWithPassword({email,password});
    setInfo(res.error?res.error.message:signUp?"Conta solicitada. Confirme seu e-mail e peça autorização de administrador.":"Autenticação realizada.");
+   setBusy(false);
+ }
+ async function requestPasswordReset(){
+   if(!email.trim()){setInfo("Informe o e-mail cadastrado.");return;}
+   setBusy(true);setInfo("");
+   const {error}=await db.auth.resetPasswordForEmail(email.trim(),{
+     redirectTo:window.location.origin+"/admin"
+   });
+   setInfo(error?error.message:"Se este e-mail estiver cadastrado, você receberá um link para definir uma nova senha. Confira também o spam.");
+   setBusy(false);
+ }
+ async function changePassword(){
+   if(!user){setInfo("Abra novamente o link de recuperação recebido por e-mail.");return;}
+   if(newPassword.length<12){setInfo("Use pelo menos 12 caracteres na nova senha.");return;}
+   if(newPassword!==confirmPassword){setInfo("As senhas informadas não coincidem.");return;}
+   setBusy(true);setInfo("");
+   const {error}=await db.auth.updateUser({password:newPassword});
+   if(error){setInfo(error.message);setBusy(false);return;}
+   await db.auth.signOut();
+   setNewPassword("");setConfirmPassword("");
+   setRecoveryMode(false);setForgotPassword(false);
+   setInfo("Senha atualizada! Entre usando a nova senha.");
    setBusy(false);
  }
  async function save(table,row){
@@ -97,7 +124,24 @@ export default function AdminPage(){
       "Complemento ocultado apenas na precificação. Ele não será incluído nos cálculos enquanto estiver oculto. O cardápio e os custos existentes não foram modificados."};
  }
  if(!db)return <main className="section wrap"><h1>Painel Açaí Moví</h1><div className="status error">Supabase ainda não configurado. Falta definir NEXT_PUBLIC_SUPABASE_URL e NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY na Vercel.</div><p><a href="/">Voltar à loja</a></p></main>;
- if(!user)return <main className="section wrap" style={{maxWidth:520}}><h1>Painel Açaí Moví</h1><div className="panel"><h2>Entrar</h2><div className="field"><label>E-mail</label><input type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)}/></div><div className="field"><label>Senha</label><input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)}/></div><button disabled={busy} className="btn" onClick={()=>login()}>Entrar</button> <button disabled={busy} className="btn secondary" onClick={()=>login(true)}>Criar conta</button>{info&&<div className="status">{info}</div>}<p className="caption">O cadastro não concede automaticamente permissão de administrador.</p></div></main>;
+ if(recoveryMode&&user)return <main className="section wrap" style={{maxWidth:520}}><h1>Definir nova senha</h1>
+  <div className="panel"><p>Escolha uma senha nova para a sua conta do Açaí Moví.</p>
+  <div className="field"><label>Nova senha (mínimo de 12 caracteres)</label><input type="password" autoComplete="new-password" value={newPassword} onChange={e=>setNewPassword(e.target.value)}/></div>
+  <div className="field"><label>Confirmar nova senha</label><input type="password" autoComplete="new-password" value={confirmPassword} onChange={e=>setConfirmPassword(e.target.value)}/></div>
+  <button className="btn" disabled={busy} onClick={changePassword}>Salvar nova senha</button>
+  {info&&<div role="status" className="status">{info}</div>}</div></main>;
+ if(!user)return <main className="section wrap" style={{maxWidth:520}}><h1>Painel Açaí Moví</h1><div className="panel">
+  {forgotPassword?<><h2>Recuperar acesso</h2><p className="caption">Informe o e-mail da sua conta. Enviaremos um link para criar uma nova senha.</p>
+    <div className="field"><label>E-mail</label><input type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)}/></div>
+    <button disabled={busy} className="btn" onClick={requestPasswordReset}>Enviar link de recuperação</button>
+    <button disabled={busy} className="btn secondary" onClick={()=>{setForgotPassword(false);setInfo("");}}>Voltar ao login</button></>:
+    <><h2>Entrar</h2><div className="field"><label>E-mail</label><input type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)}/></div>
+    <div className="field"><label>Senha</label><input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)}/></div>
+    <button disabled={busy} className="btn" onClick={()=>login()}>Entrar</button> <button disabled={busy} className="btn secondary" onClick={()=>login(true)}>Criar conta</button>
+    <p><button type="button" disabled={busy} className="btn secondary" onClick={()=>{setForgotPassword(true);setInfo("");}}>Esqueci minha senha</button></p>
+    <p className="caption">O cadastro não concede automaticamente permissão de administrador.</p></>}
+  {info&&<div role="status" className="status">{info}</div>}
+  </div></main>;
  if(!admin)return <main className="section wrap"><h1>Painel Açaí Moví</h1><div className="status">Conta autenticada, mas ainda sem acesso de administrador. Peça ao responsável para cadastrar seu UUID na tabela admin_users do Supabase.<p><code>{user.id}</code></p></div><button className="btn secondary" onClick={()=>db.auth.signOut()}>Sair</button></main>;
  const menu=[["pedidos","Pedidos"],["config","Loja e horários"],["produtos","Produtos"],["adicionais","Adicionais"],["bairros","Bairros"],["precificacao","Precificação"]];
  const rows=tab==="produtos"?products:tab==="adicionais"?addons:areas;
