@@ -37,7 +37,7 @@ export default function Home(){
  const [products,setProducts]=useState(defaults);
  const [addons,setAddons]=useState(defaultAddons);
  const [areas,setAreas]=useState(defaultAreas);
- const [settings,setSettings]=useState({accepting_orders:true,whatsapp_number:"",open_days:null,opening_time:null,closing_time:null});
+ const [settings,setSettings]=useState({accepting_orders:false,whatsapp_number:"",open_days:null,opening_time:null,closing_time:null});
  const [backend,setBackend]=useState(false);
  const [selectedId,setSelectedId]=useState("demo-300");
  const [extras,setExtras]=useState([]);
@@ -84,7 +84,7 @@ export default function Home(){
  const area=areas.find(a=>a.id===form.area);
  const delivery=form.fulfillment==="delivery"?Number(area?.fee||0):0;
  const total=subtotal+delivery;
- const open=scheduleOpen(settings);
+ const open=backend&&scheduleOpen(settings);
  const setField=(name,value)=>setForm(f=>({...f,[name]:value}));
  function pickProduct(id){setSelectedId(id);setExtras([]);setMessage("");}
  function toggleExtra(id){setExtras(old=>old.includes(id)?old.filter(x=>x!==id):old.length<(selected?.addons_limit||4)?[...old,id]:old);}
