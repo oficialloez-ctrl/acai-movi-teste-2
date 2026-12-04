@@ -49,18 +49,32 @@ export default function Home(){
  useEffect(()=>{
    if(!db)return;
    let alive=true;
-   Promise.all([
-     db.from("products").select("*").eq("is_active",true).order("sort_order"),
-     db.from("addons").select("*").eq("is_active",true).order("sort_order"),
-     db.from("delivery_areas").select("*").eq("is_active",true).order("name"),
-     db.from("store_settings").select("*").eq("id",1).single()
-   ]).then(([p,a,z,s])=>{
-     if(!alive)return;
-     if(p.error||a.error||z.error||s.error){setMessage("O banco está indisponível. O cardápio demonstrativo está sendo exibido; pedidos não serão registrados.");return;}
-     setProducts(p.data||[]);setAddons(a.data||[]);setAreas(z.data||[]);
-     setSettings(s.data);setBackend(true);if(p.data?.length)setSelectedId(p.data[0].id);
-   }).catch(()=>setMessage("Não foi possível carregar o banco de dados."));
-   return ()=>{alive=false};
+   async function refreshMenu(){
+     try{
+       const [p,a,z,s]=await Promise.all([
+         db.from("products").select("*").eq("is_active",true).order("sort_order"),
+         db.from("addons").select("*").eq("is_active",true).order("sort_order"),
+         db.from("delivery_areas").select("*").eq("is_active",true).order("name"),
+         db.from("store_settings").select("*").eq("id",1).single()
+       ]);
+       if(!alive)return;
+       if(p.error||a.error||z.error||s.error){
+         setBackend(false);
+         setMessage("Conexão indisponível. Pedidos estão temporariamente bloqueados para evitar inconsistências.");
+         return;
+       }
+       setProducts(p.data||[]);setAddons(a.data||[]);setAreas(z.data||[]);
+       setSettings(s.data);setBackend(true);
+       setSelectedId(id=>(p.data||[]).some(x=>x.id===id)?id:(p.data?.[0]?.id||""));
+     }catch{
+       if(alive){setBackend(false);setMessage("Não foi possível atualizar o cardápio. Pedidos estão temporariamente bloqueados.");}
+     }
+   }
+   refreshMenu();
+   const timer=setInterval(refreshMenu,45000);
+   const onFocus=()=>{if(document.visibilityState==="visible")refreshMenu();};
+   document.addEventListener("visibilitychange",onFocus);
+   return()=>{alive=false;clearInterval(timer);document.removeEventListener("visibilitychange",onFocus);};
  },[]);
  useEffect(()=>{const id=setInterval(()=>setRevision(v=>v+1),60000);return()=>clearInterval(id)},[]);
  const selected=products.find(p=>p.id===selectedId)||products[0];
@@ -81,34 +95,61 @@ export default function Home(){
  }
  function changeQty(id,diff){setCart(old=>old.map(x=>x.id===id?{...x,quantity:x.quantity+diff}:x).filter(x=>x.quantity>0));}
  async function finish(){
+   if(busy)return;
    if(!cart.length){setMessage("Adicione um produto ao pedido.");return;}
    if(!backend){setMessage("Esta é uma versão de testes. Configure o Supabase antes de receber pedidos reais.");return;}
-   const digits=String(settings.whatsapp_number||"").replace(/\D/g,"");
-   if(digits.length<12){setMessage("Configure o WhatsApp oficial da loja no painel antes de receber pedidos.");return;}
    if(!open){setMessage("Pedidos fechados no momento.");return;}
    if(form.name.trim().length<2||form.phone.replace(/\D/g,"").length<10){setMessage("Informe nome e telefone com DDD.");return;}
    if(form.fulfillment==="delivery"&&(!area||form.address.trim().length<6)){setMessage("Escolha o bairro e informe rua e número.");return;}
    setBusy(true);setMessage("");
    const items=cart.map(c=>({product_id:c.product_id,name:c.name,quantity:c.quantity,unit_price:c.unit_price,addons:c.addons}));
-   if(backend){
-     const {error}=await db.from("orders").insert({customer_name:form.name.trim(),phone:form.phone.trim(),fulfillment:form.fulfillment,delivery_area:form.fulfillment==="delivery"?area.name:null,delivery_address:form.fulfillment==="delivery"?form.address.trim():null,payment_method:form.payment,items,delivery_fee:delivery,total,status:"novo"});
-     if(error){setMessage("Não foi possível registrar o pedido. Tente novamente ou entre em contato com a loja.");setBusy(false);return;}
+   let confirmed;
+   try{
+     const {data,error}=await db.rpc("place_order_checked",{
+       p_customer_name:form.name.trim(),
+       p_phone:form.phone.trim(),
+       p_fulfillment:form.fulfillment,
+       p_delivery_area:form.fulfillment==="delivery"?area.name:null,
+       p_delivery_address:form.fulfillment==="delivery"?form.address.trim():null,
+       p_payment_method:form.payment,
+       p_items:items,
+       p_expected_total:total
+     });
+     if(error){
+       const outdated=/mudou|indisponível|fechada|horario|horário|limite de adicionais|valor do pedido/i.test(error.message||"");
+       setMessage(outdated?
+         "A loja, os produtos ou os valores mudaram enquanto você montava o pedido. Atualize a página e revise seu carrinho antes de tentar novamente.":
+         "Não foi possível registrar o pedido. Tente novamente ou entre em contato com a loja.");
+       setBusy(false);return;
+     }
+     confirmed=data;
+   }catch{
+     setMessage("Falha de conexão ao confirmar o pedido. Consulte a loja antes de tentar novamente para evitar duplicidade.");
+     setBusy(false);return;
    }
+   if(!confirmed||!Array.isArray(confirmed.items)){
+     setMessage("O pedido pode ter sido registrado, mas não recebemos sua confirmação. Entre em contato com a loja antes de tentar novamente.");
+     setBusy(false);return;
+   }
+   const digits=String(confirmed.whatsapp_number||"").replace(/\D/g,"");
+   const confirmedTotal=Number(confirmed.total)||0;
+   const confirmedDelivery=Number(confirmed.delivery_fee)||0;
    const lines=[
-     "Olá, Açaí Moví! Gostaria de fazer um pedido:",
-     ...cart.map(c=>String(c.quantity)+"× "+c.name+" (" + c.addons.map(a=>a.name).join(", ")+") — "+money(c.unit_price*c.quantity)),
-     "Subtotal: "+money(subtotal),
-     "Entrega: "+(form.fulfillment==="delivery"?area.name+" — "+money(delivery):"Retirada no local"),
-     "Total: "+money(total),
+     "Olá, Açaí Moví! Gostaria de confirmar meu pedido:",
+     "Pedido: "+confirmed.id,
+     ...confirmed.items.map(c=>String(c.quantity)+"× "+c.name+" (" +(c.addons||[]).map(a=>a.name).join(", ")+") — "+money(Number(c.unit_price)*Number(c.quantity))),
+     "Subtotal: "+money(confirmedTotal-confirmedDelivery),
+     "Entrega: "+(confirmed.fulfillment==="delivery"?confirmed.delivery_area+" — "+money(confirmedDelivery):"Retirada no local"),
+     "Total: "+money(confirmedTotal),
      "Nome: "+form.name.trim(),"Telefone: "+form.phone.trim(),
-     ...(form.fulfillment==="delivery"?["Endereço: "+form.address.trim()]:[]),
+     ...(confirmed.fulfillment==="delivery"?["Endereço: "+confirmed.delivery_address]:[]),
      "Pagamento: "+form.payment
    ];
    const text=lines.join("\n");
    try{await navigator.clipboard.writeText(text)}catch{}
    window.location.assign("https://wa.me/"+digits+"?text="+encodeURIComponent(text));
-   setMessage(backend?"Pedido registrado! Confirme o atendimento no WhatsApp. Resumo copiado para colar na conversa.":"Modo de demonstração: o pedido NÃO foi salvo. Resumo copiado; envie-o no WhatsApp para solicitar atendimento.");
-   if(backend)setCart([]);
+   setMessage("Pedido registrado com valores confirmados pelo banco. Confirme o atendimento pelo WhatsApp.");
+   setCart([]);
    setBusy(false);
  }
  return <main>
