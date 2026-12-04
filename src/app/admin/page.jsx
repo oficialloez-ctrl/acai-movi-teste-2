@@ -52,7 +52,7 @@ export default function AdminPage(){
    setStore(s.data);setOrders(o.data||[]);setProducts(p.data||[]);setAddons(a.data||[]);setAreas(z.data||[]);
  }
  async function login(signUp=false){
-   if(!db)return;setBusy(true);setInfo("");
+   if(!db||busy)return;setBusy(true);setInfo("");
    const res=signUp?await db.auth.signUp({email,password,options:{emailRedirectTo:window.location.origin+"/admin"}}):await db.auth.signInWithPassword({email,password});
    setInfo(res.error?res.error.message:signUp?"Conta solicitada. Confirme seu e-mail e peça autorização de administrador.":"Autenticação realizada.");
    setBusy(false);
@@ -135,11 +135,11 @@ export default function AdminPage(){
     <div className="field"><label>E-mail</label><input type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)}/></div>
     <button disabled={busy} className="btn" onClick={requestPasswordReset}>Enviar link de recuperação</button>
     <button disabled={busy} className="btn secondary" onClick={()=>{setForgotPassword(false);setInfo("");}}>Voltar ao login</button></>:
-    <><h2>Entrar</h2><div className="field"><label>E-mail</label><input type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)}/></div>
-    <div className="field"><label>Senha</label><input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)}/></div>
-    <button disabled={busy} className="btn" onClick={()=>login()}>Entrar</button> <button disabled={busy} className="btn secondary" onClick={()=>login(true)}>Criar conta</button>
+    <form onSubmit={e=>{e.preventDefault();login();}}><h2>Entrar</h2><div className="field"><label>E-mail</label><input type="email" autoComplete="email" required value={email} onChange={e=>setEmail(e.target.value)}/></div>
+    <div className="field"><label>Senha</label><input type="password" autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)}/></div>
+    <button type="submit" disabled={busy} className="btn">Entrar</button> <button type="button" disabled={busy} className="btn secondary" onClick={()=>login(true)}>Criar conta</button>
     <p><button type="button" disabled={busy} className="btn secondary" onClick={()=>{setForgotPassword(true);setInfo("");}}>Esqueci minha senha</button></p>
-    <p className="caption">O cadastro não concede automaticamente permissão de administrador.</p></>}
+    <p className="caption">O cadastro não concede automaticamente permissão de administrador.</p></form>}
   {info&&<div role="status" className="status">{info}</div>}
   </div></main>;
  if(!admin)return <main className="section wrap"><h1>Painel Açaí Moví</h1><div className="status">Conta autenticada, mas ainda sem acesso de administrador. Peça ao responsável para cadastrar seu UUID na tabela admin_users do Supabase.<p><code>{user.id}</code></p></div><button className="btn secondary" onClick={()=>db.auth.signOut()}>Sair</button></main>;
