@@ -79,6 +79,8 @@ export default function Home(){
  useEffect(()=>{const id=setInterval(()=>setRevision(v=>v+1),60000);return()=>clearInterval(id)},[]);
  const selected=products.find(p=>p.id===selectedId)||products[0];
  const activeAddons=addons.filter(a=>extras.includes(a.id));
+ const freeLimit=selected?.addons_limit??4;
+ const freeSelected=activeAddons.filter(a=>Number(a.price)<=0).length;
  const basePrice=Number(selected?.price||0)+activeAddons.reduce((s,a)=>s+Number(a.price),0);
  const subtotal=cart.reduce((s,c)=>s+c.unit_price*c.quantity,0);
  const area=areas.find(a=>a.id===form.area);
@@ -89,7 +91,17 @@ export default function Home(){
  const outsideHours=backend&&!scheduleOpen(settings);
  const setField=(name,value)=>setForm(f=>({...f,[name]:value}));
  function pickProduct(id){setSelectedId(id);setExtras([]);setMessage("");}
- function toggleExtra(id){setExtras(old=>old.includes(id)?old.filter(x=>x!==id):old.length<(selected?.addons_limit||4)?[...old,id]:old);}
+ function toggleExtra(id){
+   const addon=addons.find(a=>a.id===id);
+   if(!addon)return;
+   setExtras(old=>{
+     if(old.includes(id))return old.filter(x=>x!==id);
+     if(old.length>=30)return old;
+     const freeCount=addons.filter(a=>old.includes(a.id)&&Number(a.price)<=0).length;
+     if(Number(addon.price)<=0&&freeCount>=(selected?.addons_limit??4))return old;
+     return [...old,id];
+   });
+ }
  function addCart(){
    if(!selected)return;
    const line={id:String(Date.now())+"-"+Math.random(),product_id:selected.id,name:selected.name,quantity:1,unit_price:basePrice,addons:activeAddons.map(a=>({id:a.id,name:a.name,price:Number(a.price)}))};
@@ -169,12 +181,12 @@ export default function Home(){
   <section className="section wrap"><h2>Escolha seu tamanho</h2><p className="muted">Toque no tamanho desejado para começar.</p>
    <div className="catalog">{products.map(p=><button type="button" key={p.id} onClick={()=>pickProduct(p.id)} className={"product "+(selected?.id===p.id?"selected":"")}>
     <div className="photo"><Image src={images[p.size_ml]||"/logo.png"} alt={p.name} fill sizes="(max-width: 520px) 50vw, (max-width: 860px) 45vw, 270px"/></div>
-    <div className="product-body"><h3>{p.name}</h3><div className="price">{money(p.price)}</div><p className="small">Até {p.addons_limit} complementos</p></div>
+    <div className="product-body"><h3>{p.name}</h3><div className="price">{money(p.price)}</div><p className="small">Até {p.addons_limit} grátis + adicionais pagos</p></div>
    </button>)}</div>
   </section>
   <section className="section wrap grid-two">
-   <div className="panel"><h2>Monte seu açaí</h2><p className="muted">{selected?.name} • {money(basePrice)} • {extras.length}/{selected?.addons_limit||4} complementos</p>
-    <div className="addons">{addons.map(a=><button type="button" key={a.id} className={"addon "+(extras.includes(a.id)?"active":"")} onClick={()=>toggleExtra(a.id)} disabled={!extras.includes(a.id)&&extras.length>=(selected?.addons_limit||4)}>
+   <div className="panel"><h2>Monte seu açaí</h2><p className="muted">{selected?.name} • {money(basePrice)} • {freeSelected}/{freeLimit} grátis • {activeAddons.filter(a=>Number(a.price)>0).length} pagos</p>
+    <div className="addons">{addons.map(a=><button type="button" key={a.id} className={"addon "+(extras.includes(a.id)?"active":"")} onClick={()=>toggleExtra(a.id)} disabled={!extras.includes(a.id)&&(extras.length>=30||(Number(a.price)<=0&&freeSelected>=freeLimit))}>
       <span>{extras.includes(a.id)?"✓ ":""}{a.name}</span><span className="pill">{Number(a.price)>0?"+"+money(a.price):"Grátis"}</span>
     </button>)}</div>
     <div style={{marginTop:20}}><button type="button" className="btn full" onClick={addCart} disabled={!selected||!open}>Adicionar ao meu pedido • {money(basePrice)}</button>{!open&&<p className="caption" role="status">{connectionProblem?"Não foi possível confirmar o funcionamento da loja. Atualize a página para tentar novamente.":outsideHours?"A loja não está recebendo pedidos neste horário. Volte durante o horário de atendimento.":""}</p>}</div>
