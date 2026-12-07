@@ -129,6 +129,19 @@ export default function AdminPage(){
    if(table==="delivery_areas")setAreas(old=>old.map(r=>r.id===data.id?data:r));
    return {ok:true,changed:true};
  }
+ async function deleteOrder(order){
+   if(busy)return;
+   if(!window.confirm("Excluir permanentemente este pedido de "+order.customer_name+" ("+money(order.total)+")? Ele será removido da lista e deixará de contar nos relatórios. Essa ação não pode ser desfeita."))return;
+   setBusy(true);setInfo("Excluindo pedido...");
+   try{
+     const {data,error}=await db.from("orders").delete().eq("id",order.id).select("id");
+     if(error)throw error;
+     if(!data||data.length!==1)throw new Error("Pedido não encontrado ou exclusão não autorizada.");
+     setOrders(previous=>previous.filter(item=>item.id!==order.id));
+     setInfo("Pedido excluído. Ele não será mais contabilizado.");
+   }catch(error){setInfo("Não foi possível excluir o pedido: "+(error?.message||"erro desconhecido"));}
+   finally{setBusy(false);}
+ }
  async function save(table,row){
    if(busy)return;
    setBusy(true);setInfo("Salvando alterações...");
@@ -263,11 +276,11 @@ export default function AdminPage(){
    <p className="caption">Fuso: America/Sao_Paulo. Desative o interruptor para fechar a loja imediatamente.</p>
    <button className="btn" disabled={busy||!storePending} onClick={()=>save("store_settings",store)}>{busy?"Salvando...":storePending?"Salvar configurações • alteração pendente":"Configurações salvas"}</button>
   </div>}
-  {tab==="pedidos"&&<div className="panel"><div className="line"><h2>Pedidos recentes</h2><button className="btn secondary" onClick={refresh}>Atualizar</button></div>{orders.length===0?<p className="empty">Nenhum pedido registrado ainda.</p>:orders.map(o=><div className="cart-item" key={o.id}>
+  {tab==="pedidos"&&<div className="panel"><div className="line"><h2>Pedidos recentes</h2><button className="btn secondary" disabled={busy} onClick={refresh}>Atualizar</button></div><p className="caption">Pedidos de teste podem ser excluídos individualmente. A exclusão é permanente e impede que sejam considerados nos relatórios; confirme com atenção antes de apagar pedidos reais.</p>{orders.length===0?<p className="empty">Nenhum pedido registrado ainda.</p>:orders.map(o=><div className="cart-item" key={o.id}>
    <div className="line"><strong>{o.customer_name} • {money(o.total)}</strong><small>{new Date(o.created_at).toLocaleString("pt-BR")}</small></div>
    <p className="small">{o.phone} • {o.fulfillment==="delivery"?(o.delivery_area+" — "+o.delivery_address):"Retirada"} • {o.payment_method}</p>
    <p className="small">{(o.items||[]).map(i=>i.quantity+"× "+i.name).join(" · ")}</p>
-   <div className="line"><select aria-label="Status do pedido" value={o.status} onChange={e=>setOrders(old=>old.map(x=>x.id===o.id?{...x,status:e.target.value}:x))}>{["novo","confirmado","preparando","saiu_para_entrega","finalizado","cancelado"].map(x=><option key={x} value={x}>{x}</option>)}</select><button disabled={busy} className="btn secondary" onClick={()=>save("orders",o)}>Salvar status</button></div>
+   <div className="line" style={{flexWrap:"wrap"}}><select aria-label="Status do pedido" value={o.status} onChange={e=>setOrders(old=>old.map(x=>x.id===o.id?{...x,status:e.target.value}:x))}>{["novo","confirmado","preparando","saiu_para_entrega","finalizado","cancelado"].map(x=><option key={x} value={x}>{x}</option>)}</select><button disabled={busy} className="btn secondary" onClick={()=>save("orders",o)}>Salvar status</button><button type="button" disabled={busy} className="btn secondary" style={{color:"#a42335",borderColor:"#dfafba"}} onClick={()=>deleteOrder(o)} aria-label={"Excluir pedido de "+o.customer_name}>Excluir pedido</button></div>
   </div>)}</div>}
   {["produtos","adicionais","bairros"].includes(tab)&&<div className="panel"><h2>{menu.find(m=>m[0]===tab)?.[1]}</h2><p className="caption">{tab==="adicionais"?"Para complemento que acabou, selecione Esgotado e clique em Salvar alterações. O complemento sai do cardápio para novos pedidos, sem alterar os pedidos já recebidos.":"Produtos e bairros indisponíveis deixam de aparecer no cardápio; pedidos anteriores permanecem registrados."}</p>
     {rows.map(r=><div className="cart-item" key={r.id}><div className="grid-two"><div className="field"><label>Nome</label><input disabled={busy} value={r.name} onChange={e=>changeRow(r.id,"name",e.target.value)}/></div><div className="field"><label>Valor (R$)</label><input type="number" min="0" step=".01" disabled={busy} value={tab==="bairros"?r.fee:r.price} onChange={e=>changeRow(r.id,tab==="bairros"?"fee":"price",e.target.value)}/></div></div>
