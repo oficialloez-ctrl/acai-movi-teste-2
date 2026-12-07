@@ -79,6 +79,8 @@ export default function Home(){
  useEffect(()=>{const id=setInterval(()=>setRevision(v=>v+1),60000);return()=>clearInterval(id)},[]);
  const selected=products.find(p=>p.id===selectedId)||products[0];
  const activeAddons=addons.filter(a=>extras.includes(a.id));
+ const freeAddons=addons.filter(a=>Number(a.price)<=0);
+ const paidAddons=addons.filter(a=>Number(a.price)>0);
  const freeLimit=selected?.addons_limit??4;
  const freeSelected=activeAddons.filter(a=>Number(a.price)<=0).length;
  const basePrice=Number(selected?.price||0)+activeAddons.reduce((s,a)=>s+Number(a.price),0);
@@ -186,9 +188,21 @@ export default function Home(){
   </section>
   <section className="section wrap grid-two">
    <div className="panel"><h2>Monte seu açaí</h2><p className="muted">{selected?.name} • {money(basePrice)} • {freeSelected}/{freeLimit} grátis • {activeAddons.filter(a=>Number(a.price)>0).length} pagos</p>
-    <div className="addons">{addons.map(a=><button type="button" key={a.id} className={"addon "+(extras.includes(a.id)?"active":"")} onClick={()=>toggleExtra(a.id)} disabled={!extras.includes(a.id)&&(extras.length>=30||(Number(a.price)<=0&&freeSelected>=freeLimit))}>
-      <span>{extras.includes(a.id)?"✓ ":""}{a.name}</span><span className="pill">{Number(a.price)>0?"+"+money(a.price):"Grátis"}</span>
-    </button>)}</div>
+    <div className="addon-section">
+     <h3>Complementos grátis <span className="pill">{freeSelected} de {freeLimit}</span></h3>
+     <p className="small">Escolha até {freeLimit} complementos sem custo. Ao atingir o limite, os adicionais pagos continuam disponíveis.</p>
+     <div className="addons">{freeAddons.map(a=><button type="button" key={a.id} className={"addon "+(extras.includes(a.id)?"active":"")} onClick={()=>toggleExtra(a.id)} disabled={!extras.includes(a.id)&&freeSelected>=freeLimit} aria-pressed={extras.includes(a.id)}>
+      <span>{extras.includes(a.id)?"✓ ":""}{a.name}</span><span className="pill">Grátis</span>
+     </button>)}</div>
+    </div>
+    <div className="addon-section paid-addon-section">
+     <h3>Adicionais extras pagos <span className="pill">Opcionais</span></h3>
+     <p className="small">Mesmo depois dos {freeLimit} grátis, você pode incluir qualquer adicional desta seção. O preço aparece no total.</p>
+     {paidAddons.length===0?<p className="small">Nenhum adicional pago disponível no momento.</p>:
+     <div className="addons">{paidAddons.map(a=><button type="button" key={a.id} className={"addon paid-addon "+(extras.includes(a.id)?"active":"")} onClick={()=>toggleExtra(a.id)} disabled={!extras.includes(a.id)&&extras.length>=30} aria-pressed={extras.includes(a.id)}>
+      <span>{extras.includes(a.id)?"✓ ":""}{a.name}</span><span className="pill">+{money(a.price)}</span>
+     </button>)}</div>}
+    </div>
     <div style={{marginTop:20}}><button type="button" className="btn full" onClick={addCart} disabled={!selected||!open}>Adicionar ao meu pedido • {money(basePrice)}</button>{!open&&<p className="caption" role="status">{connectionProblem?"Não foi possível confirmar o funcionamento da loja. Atualize a página para tentar novamente.":outsideHours?"A loja não está recebendo pedidos neste horário. Volte durante o horário de atendimento.":""}</p>}</div>
    </div>
    <div className="panel"><h2>Seu pedido</h2>
